@@ -713,7 +713,20 @@ class Store:
             self._event(run_id, "run.cancelled", interrupted=len(running), cancelled=changed)
             return True
 
+    @staticmethod
+    def _validate_ttl(ttl: float) -> None:
+        if (
+            isinstance(ttl, bool)
+            or not isinstance(ttl, (int, float))
+            or not math.isfinite(ttl)
+            or ttl <= 0
+        ):
+            raise ValueError("lease ttl must be finite and positive")
+
     def claim(self, run_id: str, workflow: Workflow, ttl: float) -> Lease | None:
+        self._validate_ttl(ttl)
+        if not isinstance(workflow, Workflow):
+            raise TypeError("workflow must be a Workflow")
         with self.transaction():
             return self._claim_locked(run_id, workflow, ttl)
 
@@ -799,11 +812,19 @@ class Store:
         A global SQLite sequence gives equal-share round-robin scheduling across
         competing local worker processes, while preserving FIFO within a definition.
         """
-        if not workflows:
+        self._validate_ttl(ttl)
+        if isinstance(workflows, (str, Workflow)) or not hasattr(workflows, "__iter__"):
+            raise ValueError("at least one workflow is required")
+        workflows = tuple(workflows)
+        if not workflows or any(not isinstance(item, Workflow) for item in workflows):
             raise ValueError("at least one workflow is required")
         if len({workflow.fingerprint for workflow in workflows}) != len(workflows):
             raise ValueError("workflow definitions must be unique")
+        if isinstance(exclude, str) or not hasattr(exclude, "__iter__"):
+            raise ValueError("exclude must be a sequence of run IDs")
         excluded = tuple(exclude)
+        if any(not isinstance(item, str) for item in excluded):
+            raise ValueError("exclude must be a sequence of run IDs")
         with self.transaction():
             now = time.time()
             candidates: list[tuple[int, str, Workflow, str]] = []
@@ -904,6 +925,7 @@ class Store:
             raise LeaseLost(f"lease lost for run {lease.run_id}")
 
     def heartbeat(self, lease: Lease, ttl: float) -> None:
+        self._validate_ttl(ttl)
         with self.transaction():
             self._fence(lease)
             self.db.execute(
@@ -959,6 +981,18 @@ class Store:
         error: str | None = None,
         retry_at: float | None = None,
     ) -> None:
+        if error is not None and not isinstance(error, str):
+            raise ValueError("error must be a string or None")
+        if error is not None and output is not None:
+            raise ValueError("a finished task has either an output or an error, not both")
+        if retry_at is not None and (
+            error is None
+            or isinstance(retry_at, bool)
+            or not isinstance(retry_at, (int, float))
+            or not math.isfinite(retry_at)
+            or retry_at < 0
+        ):
+            raise ValueError("retry_at must be a finite nonnegative timestamp for a failed task")
         data = encode(output) if error is None else None
         with self.transaction():
             self._fence(lease)

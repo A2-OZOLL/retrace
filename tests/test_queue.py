@@ -159,6 +159,35 @@ class MultiWorkflowWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({result.run_id for result in results}, ids)
             self.assertTrue(all(result.status == "succeeded" for result in results))
 
+    def test_claim_and_finish_arguments_are_validated(self):
+        a = Workflow("alpha", (Task("identity", identity),))
+        with Store(":memory:") as store:
+            run_id = store.create(a)
+            for ttl in (0, -1, True, "5", float("nan"), float("inf")):
+                with self.assertRaises(ValueError):
+                    store.claim(run_id, a, ttl)
+                with self.assertRaises(ValueError):
+                    store.claim_next_any((a,), ttl)
+            self.assertEqual(store.run(run_id)["status"], "pending")
+            with self.assertRaises(ValueError):
+                store.claim_next_any((a,), 5, exclude=run_id)
+            claimed = store.claim_next_any((item for item in [a]), 60)
+            self.assertIsNotNone(claimed)
+            _, lease = claimed
+            with self.assertRaises(ValueError):
+                store.heartbeat(lease, float("nan"))
+            store.start_task(lease, "identity")
+            for kwargs in (
+                {"error": "x", "retry_at": float("nan")},
+                {"error": "x", "retry_at": -1},
+                {"error": 42},
+                {"error": "x", "output": 1},
+                {"output": 1, "retry_at": 123},
+            ):
+                with self.assertRaises(ValueError):
+                    store.finish_task(lease, "identity", **kwargs)
+            store.finish_task(lease, "identity", output=1)
+
     async def test_invalid_workflow_sets(self):
         a = Workflow("alpha", (Task("identity", identity),))
         with Store(":memory:") as store:
