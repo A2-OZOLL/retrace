@@ -373,6 +373,24 @@ class WorkflowTests(unittest.TestCase):
         shared = {"n": 1}
         self.assertEqual(encode({"a": shared, "b": shared}), '{"a":{"n":1},"b":{"n":1}}')
 
+    def test_nested_transactions_use_savepoints(self):
+        workflow = Workflow("nested", (Task("a", value),))
+        store = Store(":memory:")
+        self.addCleanup(store.close)
+        with store.transaction():
+            kept = store.create(workflow)
+            with self.assertRaises(RuntimeError):
+                with store.transaction():
+                    store.create(workflow, run_id="inner-rolled-back")
+                    raise RuntimeError("boom")
+        self.assertEqual([run["id"] for run in store.runs()], [kept])
+        with self.assertRaises(RuntimeError):
+            with store.transaction():
+                store.create(workflow, run_id="outer-rolled-back")
+                raise RuntimeError("boom")
+        self.assertEqual([run["id"] for run in store.runs()], [kept])
+        self.assertFalse(store.db.in_transaction)
+
     def test_idempotency_scope(self):
         key = Context("run", "task", 1, None, {}).idempotency_key
         self.assertEqual(key, Context("run", "task", 99, None, {}).idempotency_key)

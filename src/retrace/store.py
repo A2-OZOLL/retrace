@@ -115,6 +115,7 @@ class Store:
 
     def __init__(self, path: str | Path = "retrace.db", *, readonly: bool = False):
         self.path = str(path)
+        self._savepoint = 0
         deadline = time.monotonic() + 15
         while True:
             try:
@@ -261,6 +262,24 @@ class Store:
 
     @contextmanager
     def transaction(self, *, immediate: bool = True) -> Iterator[None]:
+        """Run statements atomically; nesting uses savepoints.
+
+        Store methods open their own transactions, so composing them inside a
+        caller's transaction must not fail or roll back the caller's work.
+        A failed inner block rolls back only to its savepoint.
+        """
+        if self.db.in_transaction:
+            self._savepoint += 1
+            name = f"retrace_sp_{self._savepoint}"
+            self.db.execute(f"SAVEPOINT {name}")
+            try:
+                yield
+            except BaseException:
+                self.db.execute(f"ROLLBACK TO SAVEPOINT {name}")
+                self.db.execute(f"RELEASE SAVEPOINT {name}")
+                raise
+            self.db.execute(f"RELEASE SAVEPOINT {name}")
+            return
         self.db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             yield
