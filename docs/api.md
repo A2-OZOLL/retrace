@@ -90,7 +90,9 @@ with Store("jobs.db") as store:
     result = await engine.resume(workflow, run_id)
 ```
 
-`Engine.run(workflow, input)` creates and executes a new run in one call. `Store.create` plus
+`Engine.run(workflow, input)` creates and executes a new run in one call;
+`Engine.run(workflow, input, key="order-42")` makes that call idempotent, so a repeated
+submission resumes or returns the original run instead of executing a duplicate. `Store.create` plus
 `Engine.resume` lets a caller save the run ID first. Both execution methods return `RunResult`
 with `run_id`, `status`, `outputs` of succeeded tasks, and `errors` of failed tasks. A terminal
 failed workflow returns a result with `status="failed"`; infrastructure/ownership errors raise.

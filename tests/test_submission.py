@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import sqlite3
@@ -11,7 +12,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from retrace import Store, Task, Workflow
+from retrace import Engine, Store, Task, Workflow
 from retrace.store import _SCHEMA
 
 
@@ -50,6 +51,24 @@ class SubmissionTests(unittest.TestCase):
                 store.create(changed, {"value": 1}, key="order-42")
             with self.assertRaisesRegex(ValueError, "another run ID"):
                 store.create(self.workflow, {"value": 1}, key="order-42", run_id="other")
+
+    def test_engine_run_with_key_executes_once(self):
+        calls = []
+
+        async def counted(ctx):
+            calls.append(ctx.input)
+            return ctx.input * 2
+
+        workflow = Workflow("keyed", (Task("counted", counted),))
+        with Store(self.path) as store:
+            engine = Engine(store)
+            first = asyncio.run(engine.run(workflow, 21, key="order-7"))
+            second = asyncio.run(engine.run(workflow, 21, key="order-7"))
+            self.assertEqual(first.run_id, second.run_id)
+            self.assertEqual(second.outputs, {"counted": 42})
+            self.assertEqual(calls, [21])
+            with self.assertRaisesRegex(ValueError, "different work"):
+                asyncio.run(engine.run(workflow, 22, key="order-7"))
 
     def test_future_run_is_not_dispatched_but_manual_resume_can_override(self):
         with Store(self.path) as store:

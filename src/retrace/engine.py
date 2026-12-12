@@ -40,8 +40,15 @@ class Engine:
         self.concurrency = concurrency
         self.lease_ttl = lease_ttl
 
-    async def run(self, workflow: Workflow, input: Any = None) -> RunResult:
-        run_id = self.store.create(workflow, input)
+    async def run(
+        self, workflow: Workflow, input: Any = None, *, key: str | None = None
+    ) -> RunResult:
+        """Create and execute a run, optionally under an idempotent submission key.
+
+        Repeating the same key with the same workflow and input resumes or
+        returns the original run instead of executing a duplicate.
+        """
+        run_id = self.store.create(workflow, input, key=key)
         return await self.resume(workflow, run_id)
 
     async def retry(
