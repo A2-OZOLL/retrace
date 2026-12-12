@@ -90,20 +90,32 @@ class Engine:
             await asyncio.sleep(self.lease_ttl / 3)
             self.store.heartbeat(lease, self.lease_ttl)
 
-    async def _execute(self, task: Task, lease: Lease, state: dict[str, Any]) -> None:
+    async def _execute(
+        self,
+        task: Task,
+        lease: Lease,
+        state: dict[str, Any],
+        run_input: Any = None,
+        dependencies: dict[str, Any] | None = None,
+    ) -> None:
+        if dependencies is None:
+            snapshots = self.store.tasks(lease.run_id)
+            dependencies = {name: snapshots[name]["output"] for name in task.needs}
+            run_input = self.store.run(lease.run_id)["input"]
         attempt = self.store.start_task(lease, task.name)
-        snapshots = self.store.tasks(lease.run_id)
         signal = None
         if task.wait_for is not None:
             present, signal = self.store.signal_payload(lease.run_id, task.wait_for)
             if not present:
                 raise RuntimeError(f"task {task.name} started without signal {task.wait_for}")
+        # Copy through JSON so a task mutating its context cannot leak into
+        # siblings that share the scheduler's snapshot.
         context = Context(
             lease.run_id,
             task.name,
             attempt,
-            self.store.run(lease.run_id)["input"],
-            {name: snapshots[name]["output"] for name in task.needs},
+            json.loads(encode(run_input)),
+            json.loads(encode(dependencies)),
             signal,
         )
         try:
@@ -123,6 +135,7 @@ class Engine:
             self.store.finish_task(lease, task.name, output=output)
 
     async def _schedule(self, workflow: Workflow, lease: Lease) -> str:
+        run_input = self.store.run(lease.run_id)["input"]
         active: dict[str, asyncio.Task[None]] = {}
         try:
             while True:
@@ -149,7 +162,15 @@ class Engine:
                             if not present:
                                 self.store.mark_waiting(lease, task.name, task.wait_for)
                                 continue
-                        active[task.name] = asyncio.create_task(self._execute(task, lease, state))
+                        active[task.name] = asyncio.create_task(
+                            self._execute(
+                                task,
+                                lease,
+                                state,
+                                run_input,
+                                {name: states[name]["output"] for name in task.needs},
+                            )
+                        )
                 states = self.store.tasks(lease.run_id)
                 if not active and all(
                     t["status"] in ("succeeded", "failed", "blocked") for t in states.values()
@@ -167,12 +188,25 @@ class Engine:
                     )
                     if not runnable:
                         return "waiting"
+                # Sleep until the next retry deadline instead of busy-polling
+                # the database every 50ms through a long backoff. The one
+                # second cap keeps cancellation and signal checks responsive;
+                # the heartbeat fences ownership independently.
+                now = time.time()
+                deadlines = [
+                    states[t.name]["next_at"]
+                    for t in workflow.tasks
+                    if states[t.name]["status"] in ("pending", "retrying")
+                    and states[t.name]["next_at"] > now
+                    and all(states[dep]["status"] == "succeeded" for dep in t.needs)
+                ]
+                delay = min(max(min(deadlines) - now, 0.01), 1.0) if deadlines else 0.05
                 if active:
                     await asyncio.wait(
-                        active.values(), timeout=0.05, return_when=asyncio.FIRST_COMPLETED
+                        active.values(), timeout=delay, return_when=asyncio.FIRST_COMPLETED
                     )
                 else:
-                    await asyncio.sleep(0.05)
+                    await asyncio.sleep(delay)
         finally:
             for future in active.values():
                 future.cancel()

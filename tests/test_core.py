@@ -115,6 +115,38 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states["c"]["status"], "blocked")
         self.assertEqual(states["b"]["attempts"], 0)
 
+    async def test_scheduler_sleeps_until_retry_deadline_and_isolates_context(self):
+        calls = 0
+        seen = []
+
+        async def flaky(ctx):
+            nonlocal calls
+            calls += 1
+            seen.append(ctx.input["n"])
+            ctx.input["n"] = 99
+            if calls == 1:
+                raise ConnectionError("try again")
+            return ctx.input["n"]
+
+        queries = 0
+        original = self.store.tasks
+
+        def counting(run_id):
+            nonlocal queries
+            queries += 1
+            return original(run_id)
+
+        self.store.tasks = counting
+        workflow = Workflow(
+            "backoff", (Task("flaky", flaky, retry=RetryPolicy(3, 0.8, 0.8)),)
+        )
+        result = await self.engine.run(workflow, {"n": 1})
+        self.assertEqual(result.status, "succeeded")
+        # Each attempt sees a fresh copy of the input, not the mutation.
+        self.assertEqual(seen, [1, 1])
+        # Polling every 50ms through the backoff would need dozens of queries.
+        self.assertLess(queries, 20)
+
     async def test_timeout_is_recorded(self):
         async def slow(ctx):
             await asyncio.sleep(10)
