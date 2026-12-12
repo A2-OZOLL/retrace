@@ -63,6 +63,28 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(peak, 2)
             self.assertEqual(len(await worker.serve(once=True)), 0)
 
+    async def test_callback_error_does_not_cancel_other_owned_runs(self):
+        async def work(ctx):
+            await asyncio.sleep(ctx.input)
+            return ctx.input
+
+        workflow = Workflow("callback", (Task("work", work),))
+        with Store(":memory:") as store:
+            fast = store.create(workflow, 0)
+            slow = store.create(workflow, 0.3)
+            queued = store.create(workflow, 0)
+
+            def boom(result):
+                raise RuntimeError("callback boom")
+
+            worker = Worker(store, workflow, max_runs=2, poll_interval=0.01)
+            with self.assertRaisesRegex(RuntimeError, "callback boom"):
+                await worker.serve(once=True, on_result=boom)
+            # Both owned runs finished; no new run was claimed after the error.
+            self.assertEqual(store.run(fast)["status"], "succeeded")
+            self.assertEqual(store.run(slow)["status"], "succeeded")
+            self.assertEqual(store.run(queued)["status"], "pending")
+
     async def test_invalid_worker_settings(self):
         workflow = Workflow("settings", (Task("identity", identity),))
         with Store(":memory:") as store:

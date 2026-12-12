@@ -56,7 +56,9 @@ class Worker:
         """Process eligible runs, or keep polling until cancelled.
 
         ``once`` drains the currently available queue and waits for its claims
-        to finish. ``on_result`` is called after each run completes. Setting
+        to finish. ``on_result`` is called after each run completes; if it
+        raises, no new runs are claimed, owned runs finish, and the first
+        callback error is re-raised. Setting
         ``stop_event`` stops new claims and gives owned runs ``drain_timeout``
         seconds to finish before their coroutines are cancelled and paused.
         """
@@ -67,8 +69,11 @@ class Worker:
             or drain_timeout < 0
         ):
             raise ValueError("drain_timeout must be finite and nonnegative")
+        if on_result is not None and not callable(on_result):
+            raise ValueError("on_result must be callable or None")
         active: dict[str, asyncio.Task[RunResult]] = {}
         results: list[RunResult] = []
+        callback_error: Exception | None = None
         stop_waiter = asyncio.create_task(stop_event.wait()) if stop_event else None
         drain_deadline: float | None = None
         loop = asyncio.get_running_loop()
@@ -76,7 +81,11 @@ class Worker:
             while True:
                 if stop_event is not None and stop_event.is_set() and drain_deadline is None:
                     drain_deadline = loop.time() + drain_timeout
-                while len(active) < self.max_runs and drain_deadline is None:
+                while (
+                    len(active) < self.max_runs
+                    and drain_deadline is None
+                    and callback_error is None
+                ):
                     if stop_event is not None and stop_event.is_set():
                         break
                     claimed = self.store.claim_next_any(
@@ -89,6 +98,8 @@ class Worker:
                         self.engine._run_claimed(workflow, lease)
                     )
                 if not active:
+                    if callback_error is not None:
+                        raise callback_error
                     if once or drain_deadline is not None:
                         return results
                     if stop_waiter is None:
@@ -109,10 +120,16 @@ class Worker:
                     if task in done:
                         del active[run_id]
                         result = await task
-                        if on_result is not None:
-                            on_result(result)
                         if once:
                             results.append(result)
+                        if on_result is not None:
+                            try:
+                                on_result(result)
+                            except Exception as exc:
+                                # Do not cancel other owned runs for a
+                                # notification failure; surface it after drain.
+                                if callback_error is None:
+                                    callback_error = exc
                 if drain_deadline is not None and loop.time() >= drain_deadline:
                     return results
         finally:
