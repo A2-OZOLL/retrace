@@ -433,6 +433,11 @@ def main(argv: list[str] | None = None) -> int:
                 results = asyncio.run(serve_worker())
                 if args.once:
                     print(json.dumps([asdict(result) for result in results]))
+                    # Scriptable drain: a failed run is a failing command,
+                    # matching run/resume exit codes. Waiting runs are parked
+                    # on a signal, not failures.
+                    if any(result.status == "failed" for result in results):
+                        return 1
             else:
                 spec = "retrace.demo:workflow" if args.command == "demo" else args.workflow
                 workflow = load_workflow(spec)

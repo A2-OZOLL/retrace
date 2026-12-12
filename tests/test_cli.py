@@ -248,6 +248,13 @@ class CLITests(unittest.TestCase):
         self.assertEqual(
             self.invoke("worker", "examples.pipeline:workflow", "--max-runs", "0")[0], 2
         )
+        # A drained failure makes the command fail, like run/resume.
+        self.assertEqual(
+            self.invoke("submit", "examples.pipeline:workflow", "--input", "{}")[0], 0
+        )
+        code, out, _ = self.invoke("worker", "examples.pipeline:workflow", "--once")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)[0]["status"], "failed")
 
     def test_idempotent_delayed_submit(self):
         args = (
