@@ -28,12 +28,25 @@ from retrace import (
 
 
 def load_workflow(spec: str) -> Workflow:
+    """Load MODULE:ATTRIBUTE, where ATTRIBUTE may be dotted, e.g. pkg:jobs.nightly."""
+    if not isinstance(spec, str):
+        raise ValueError("workflow must be MODULE:ATTRIBUTE, e.g. examples.pipeline:workflow")
     module_name, separator, attribute = spec.partition(":")
-    if not separator or not module_name or not attribute:
+    parts = attribute.split(".")
+    if (
+        not separator
+        or not module_name
+        or not attribute
+        or any(not part.isidentifier() for part in parts)
+    ):
         raise ValueError("workflow must be MODULE:ATTRIBUTE, e.g. examples.pipeline:workflow")
     sys.path.insert(0, str(Path.cwd()))
     try:
-        workflow = getattr(importlib.import_module(module_name), attribute)
+        workflow = importlib.import_module(module_name)
+        for part in parts:
+            workflow = getattr(workflow, part)
+    except AttributeError as exc:
+        raise AttributeError(f"{spec}: no such attribute ({exc})") from exc
     finally:
         sys.path.pop(0)
     if not isinstance(workflow, Workflow):

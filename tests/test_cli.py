@@ -312,6 +312,27 @@ class CLITests(unittest.TestCase):
         with self.assertRaises(TypeError):
             load_workflow("retrace:Engine")
 
+    def test_load_workflow_dotted_attribute(self):
+        import sys
+        import types
+
+        from retrace import Task, Workflow
+
+        async def step(ctx):
+            return 1
+
+        module = types.ModuleType("fake_jobs")
+        module.holder = types.SimpleNamespace(
+            nightly=Workflow("nightly", (Task("step", step),))
+        )
+        with patch.dict(sys.modules, {"fake_jobs": module}):
+            self.assertEqual(load_workflow("fake_jobs:holder.nightly").name, "nightly")
+            with self.assertRaises(AttributeError):
+                load_workflow("fake_jobs:holder.missing")
+        for spec in ("fake_jobs:", "fake_jobs:a:b", "fake_jobs:.a", ":workflow", 42):
+            with self.assertRaises(ValueError):
+                load_workflow(spec)
+
     def test_task_failure_sets_exit_code(self):
         code, out, _ = self.invoke("run", "examples.pipeline:workflow", "--input", "{}")
         self.assertEqual(code, 1)
