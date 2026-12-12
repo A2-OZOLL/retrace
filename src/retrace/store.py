@@ -375,9 +375,11 @@ class Store:
         ``ready_at`` is a Unix timestamp for worker dispatch only. Direct resume
         may claim the run before then. The first submission fixes the schedule.
         """
+        if not isinstance(workflow, Workflow):
+            raise TypeError("workflow must be a Workflow")
         caller_run_id = run_id
         run_id = uuid.uuid4().hex if run_id is None else run_id
-        if not run_id or len(run_id) > 128:
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
             raise ValueError("run_id must contain 1–128 characters")
         if key is not None and (not isinstance(key, str) or not key or len(key) > 128):
             raise ValueError("key must contain 1–128 characters")
@@ -391,7 +393,10 @@ class Store:
             or ready_at < 0
         ):
             raise ValueError("ready_at must be a finite nonnegative timestamp")
-        key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest() if key is not None else None
+        try:
+            key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest() if key is not None else None
+        except UnicodeEncodeError as exc:
+            raise ValueError("key must not contain lone surrogates") from exc
         with self.transaction():
             if key_hash is not None:
                 existing = self.db.execute(
@@ -404,6 +409,8 @@ class Store:
                     if caller_run_id is not None and existing["id"] != caller_run_id:
                         raise ValueError("submission key already belongs to another run ID")
                     return existing["id"]
+            if self.db.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone():
+                raise ValueError(f"run_id already exists: {run_id}")
             policy = self.db.execute(
                 "SELECT max_queued FROM queue_policies WHERE fingerprint=?",
                 (workflow.fingerprint,),

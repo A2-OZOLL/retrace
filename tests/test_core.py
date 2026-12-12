@@ -278,8 +278,14 @@ class StoreTests(unittest.TestCase):
     def test_unknown_run_duplicate_id_and_future_schema(self):
         with self.assertRaises(KeyError):
             self.store.run("missing")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaisesRegex(ValueError, "run_id already exists"):
             self.store.create(self.workflow, run_id=self.run_id)
+        with self.assertRaises(ValueError):
+            self.store.create(self.workflow, run_id=123)
+        with self.assertRaises(ValueError):
+            self.store.create(self.workflow, key="\ud800")
+        with self.assertRaises(TypeError):
+            self.store.create("not-a-workflow")
         self.assertEqual(len(self.store.runs()), 1)
         self.store.db.execute("PRAGMA user_version=99")
         with self.assertRaises(ValueError):
