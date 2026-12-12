@@ -74,6 +74,12 @@ def parser() -> argparse.ArgumentParser:
     )
     queue.add_argument("--max-active", type=int, help="max live runs across all local workers")
     queue.add_argument("--max-queued", type=int, help="max pending or paused runs")
+    queue.add_argument(
+        "--clear-max-active", action="store_true", help="remove the active-run limit"
+    )
+    queue.add_argument(
+        "--clear-max-queued", action="store_true", help="remove the queued-run limit"
+    )
     worker.add_argument(
         "--drain-timeout",
         type=float,
@@ -279,8 +285,20 @@ def main(argv: list[str] | None = None) -> int:
                     cursor = page[-1]["id"]
             elif args.command == "queue":
                 if args.configure is not None:
-                    if args.max_active is None and args.max_queued is None:
-                        raise ValueError("--configure requires --max-active or --max-queued")
+                    if (args.max_active is not None and args.clear_max_active) or (
+                        args.max_queued is not None and args.clear_max_queued
+                    ):
+                        raise ValueError("cannot set and clear the same queue limit")
+                    if (
+                        args.max_active is None
+                        and args.max_queued is None
+                        and not args.clear_max_active
+                        and not args.clear_max_queued
+                    ):
+                        raise ValueError(
+                            "--configure requires a limit to set or clear, "
+                            "e.g. --max-active 2 or --clear-max-active"
+                        )
                     workflow = load_workflow(args.configure)
                     existing = next(
                         (
@@ -292,14 +310,23 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     store.configure_queue(
                         workflow,
-                        max_active=args.max_active
+                        max_active=None
+                        if args.clear_max_active
+                        else args.max_active
                         if args.max_active is not None
                         else (existing["max_active"] if existing else None),
-                        max_queued=args.max_queued
+                        max_queued=None
+                        if args.clear_max_queued
+                        else args.max_queued
                         if args.max_queued is not None
                         else (existing["max_queued"] if existing else None),
                     )
-                elif args.max_active is not None or args.max_queued is not None:
+                elif (
+                    args.max_active is not None
+                    or args.max_queued is not None
+                    or args.clear_max_active
+                    or args.clear_max_queued
+                ):
                     raise ValueError("queue limits require --configure WORKFLOW")
                 print(json.dumps(store.queue_stats(), indent=2))
             elif args.command == "submit":

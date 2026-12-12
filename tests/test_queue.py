@@ -136,6 +136,56 @@ class QueueTests(unittest.TestCase):
             snapshot = store.queue_stats()[0]
         self.assertEqual((snapshot["max_active"], snapshot["max_queued"]), (1, 3))
 
+    def test_cli_can_clear_queue_limits(self):
+        spec = "examples.pipeline:workflow"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                main(
+                    [
+                        "--db", str(self.path), "queue", "--configure", spec,
+                        "--max-active", "2", "--max-queued", "3",
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                main(
+                    [
+                        "--db", str(self.path), "queue", "--configure", spec,
+                        "--clear-max-active",
+                    ]
+                ),
+                0,
+            )
+            with Store(self.path, readonly=True) as store:
+                snapshot = store.queue_stats()[0]
+            self.assertEqual((snapshot["max_active"], snapshot["max_queued"]), (None, 3))
+            # Setting and clearing the same limit is ambiguous.
+            self.assertEqual(
+                main(
+                    [
+                        "--db", str(self.path), "queue", "--configure", spec,
+                        "--max-queued", "5", "--clear-max-queued",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(
+                main(["--db", str(self.path), "queue", "--clear-max-queued"]), 2
+            )
+            self.assertEqual(
+                main(
+                    [
+                        "--db", str(self.path), "queue", "--configure", spec,
+                        "--clear-max-queued",
+                    ]
+                ),
+                0,
+            )
+        with Store(self.path, readonly=True) as store:
+            snapshot = store.queue_stats()[0]
+        self.assertEqual((snapshot["max_active"], snapshot["max_queued"]), (None, None))
+
     def test_cli_rejects_incomplete_policy_command(self):
         with Store(self.path):
             pass
