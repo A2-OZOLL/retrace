@@ -17,6 +17,11 @@ def export_trace(store: Store, run_id: str) -> dict:
         run = store.run(run_id)
         attempts = store.history(run_id)
     lanes = {task["name"]: i + 1 for i, task in enumerate(run["manifest"]["tasks"])}
+    for attempt in attempts:
+        # A checkpoint can outlive a manifest edit in a copied database;
+        # give unknown tasks their own lane instead of failing the export.
+        if attempt["task_name"] not in lanes:
+            lanes[attempt["task_name"]] = len(lanes) + 1
     events = [
         {"ph": "M", "name": "process_name", "pid": 1, "tid": 0, "args": {"name": run["name"]}}
     ]
@@ -30,7 +35,9 @@ def export_trace(store: Store, run_id: str) -> dict:
             "cat": "retrace.attempt",
             "pid": 1,
             "tid": lanes[attempt["task_name"]],
-            "ts": round((attempt["started_at"] - run["created_at"]) * 1_000_000),
+            # Wall-clock steps can put an attempt before the run origin;
+            # trace viewers drop negative timestamps.
+            "ts": max(0, round((attempt["started_at"] - run["created_at"]) * 1_000_000)),
             "args": {
                 "attempt": attempt["number"],
                 "epoch": attempt["epoch"],

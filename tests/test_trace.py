@@ -48,3 +48,25 @@ class TraceTests(unittest.TestCase):
             self.assertNotIn("dur", event)
             with self.assertRaises(KeyError):
                 export_trace(store, "missing")
+
+    def test_clock_skew_and_unknown_task_lanes(self):
+        workflow = Workflow("trace", (Task("step", flaky),))
+        with Store(":memory:") as store:
+            run_id = store.create(workflow, None)
+            lease = store.claim(run_id, workflow, 15)
+            store.start_task(lease, "step")
+            store.db.execute("UPDATE attempts SET started_at=started_at-60")
+            store.db.execute("INSERT INTO tasks(run_id,name) VALUES(?,'ghost')", (run_id,))
+            store.db.execute(
+                "INSERT INTO attempts VALUES(?,?,1,1,'succeeded',?,?,NULL)",
+                (run_id, "ghost", store.run(run_id)["created_at"], store.run(run_id)["created_at"] + 1),
+            )
+            trace = export_trace(store, run_id)
+            spans = [e for e in trace["traceEvents"] if e["ph"] in ("X", "I")]
+            self.assertTrue(all(e["ts"] >= 0 for e in spans))
+            lanes = {
+                e["args"]["name"]: e["tid"]
+                for e in trace["traceEvents"]
+                if e["ph"] == "M" and e["name"] == "thread_name"
+            }
+            self.assertEqual(lanes, {"step": 1, "ghost": 2})
