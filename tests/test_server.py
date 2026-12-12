@@ -156,7 +156,16 @@ class ServerTests(unittest.TestCase):
             (f"/api/runs/{self.run_id}/events?after=nope", 400),
         ):
             self.assertEqual(self.request(path)[0], expected)
-        self.assertEqual(self.request("/api/runs", method="POST")[0], 501)
+        status, headers, body = self.request("/api/runs", method="POST")
+        self.assertEqual(status, 405)
+        self.assertEqual(headers["Allow"], "GET, HEAD")
+        self.assertEqual(json.loads(body), {"error": "read-only inspector"})
+        for method in ("PUT", "PATCH", "DELETE"):
+            self.assertEqual(self.request("/api/runs", method=method)[0], 405)
+        status, headers, body = self.request("/", method="HEAD")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertGreater(int(headers["Content-Length"]), 0)
 
     def test_invalid_port_is_rejected_before_binding(self):
         for port in (-1, 65536, True, "7760"):
