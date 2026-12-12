@@ -338,6 +338,21 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 encode(data)
 
+    def test_json_rejects_coerced_keys_and_surrogates(self):
+        # json.dumps would turn {1: "a"} into {"1": "a"} and crash sorting
+        # mixed keys; checkpoints must round-trip exactly instead.
+        for data in ({1: "a"}, {1: "a", "1": "b"}, {"nested": {2: "x"}}, {(1, 2): "x"}):
+            with self.assertRaises(TypeError):
+                encode(data)
+        with self.assertRaises(ValueError):
+            encode({"bad": "\ud800"})
+        circular = []
+        circular.append(circular)
+        with self.assertRaises(ValueError):
+            encode(circular)
+        shared = {"n": 1}
+        self.assertEqual(encode({"a": shared, "b": shared}), '{"a":{"n":1},"b":{"n":1}}')
+
     def test_idempotency_scope(self):
         key = Context("run", "task", 1, None, {}).idempotency_key
         self.assertEqual(key, Context("run", "task", 99, None, {}).idempotency_key)

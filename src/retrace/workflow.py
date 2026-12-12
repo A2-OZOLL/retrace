@@ -17,8 +17,40 @@ _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 MAX_JSON_BYTES = 1_048_576
 
 
+def _validate_json(value: Any, seen: set[int] | None = None) -> None:
+    """Reject values JSON would silently coerce, so checkpoints round-trip exactly."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError("JSON strings must not contain lone surrogates") from exc
+        return
+    if isinstance(value, (list, tuple, dict)):
+        seen = set() if seen is None else seen
+        if id(value) in seen:
+            raise ValueError("circular reference is not JSON serializable")
+        seen.add(id(value))
+        try:
+            items = value.items() if isinstance(value, dict) else enumerate(value)
+            for key, item in items:
+                if isinstance(value, dict):
+                    if not isinstance(key, str):
+                        raise TypeError(
+                            f"JSON object keys must be strings, got {type(key).__name__}; "
+                            "convert keys explicitly so checkpoints round-trip"
+                        )
+                    _validate_json(key, seen)
+                _validate_json(item, seen)
+        finally:
+            seen.discard(id(value))
+        return
+    raise TypeError(f"value of type {type(value).__name__} is not JSON serializable")
+
+
 def encode(value: Any) -> str:
     """Validate the persistence boundary; never pickle user-controlled data."""
+    _validate_json(value)
     data = json.dumps(value, allow_nan=False, separators=(",", ":"), sort_keys=True)
     if len(data.encode()) > MAX_JSON_BYTES:
         raise ValueError("JSON payload exceeds 1 MiB; store large artifacts externally")
