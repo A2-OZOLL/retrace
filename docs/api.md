@@ -214,7 +214,8 @@ Omit the selection to retry all failed steps. `RetryPlan` contains sorted tuples
 
 `Store.retry_failed(workflow, run_id, task_names=None)` performs the atomic reset without starting
 a worker and returns the applied plan. Follow it with `Engine.resume`. `Engine.retry` combines
-those two operations. Retry is valid only for failed runs and currently failed selected steps;
+those two operations. Retry is valid for failed runs, and for a run parked `waiting` on a signal whose
+independent branch has already failed, and only for currently failed selected steps;
 empty, duplicate, unknown, blocked, or successful selections are rejected with `ValueError`.
 Live ownership raises `RunBusy`; changed definitions raise `DefinitionMismatch`.
 

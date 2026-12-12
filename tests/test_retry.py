@@ -128,6 +128,36 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             self.store.retry_failed(self.workflow, "missing")
         self.assertEqual(self.store.run(run_id)["status"], "failed")
 
+    async def test_failed_branch_can_retry_while_another_branch_waits_for_signal(self):
+        broken = {"flaky"}
+
+        async def work(ctx):
+            if ctx.task_name in broken:
+                raise ConnectionError("down")
+            return ctx.signal if ctx.task_name == "gated" else "fixed"
+
+        workflow = Workflow(
+            "mixed",
+            (
+                Task("flaky", work, retry=RetryPolicy(1, 0, 0)),
+                Task("gated", work, wait_for="go"),
+            ),
+        )
+        result = await self.engine.run(workflow)
+        self.assertEqual(result.status, "waiting")
+        self.assertEqual(self.store.tasks(result.run_id)["flaky"]["status"], "failed")
+        plan = self.store.retry_plan(workflow, result.run_id)
+        self.assertEqual(plan.reset, ("flaky",))
+        broken.clear()
+        retried = await self.engine.retry(workflow, result.run_id)
+        # The fixed branch completes and the run parks on the signal again.
+        self.assertEqual(retried.status, "waiting")
+        self.assertEqual(retried.outputs, {"flaky": "fixed"})
+        self.store.signal(result.run_id, "go", {"approved": True})
+        finished = await self.engine.resume(workflow, result.run_id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertEqual(finished.outputs["gated"], {"approved": True})
+
     async def test_pending_succeeded_paused_and_live_runs_cannot_be_retried(self):
         run_id = self.store.create(self.workflow)
         with self.assertRaises(ValueError):

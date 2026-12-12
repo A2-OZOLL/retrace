@@ -565,10 +565,12 @@ class Store:
             raise DefinitionMismatch("workflow changed; retry requires the original definition")
         if run["owner"] and run["lease_until"] > time.time():
             raise RunBusy(f"run {run_id} has a live worker")
-        if run["status"] != "failed":
-            raise ValueError("only failed runs can be retried; use resume for interrupted runs")
         states = self.tasks(run_id)
         failed = {name for name, state in states.items() if state["status"] == "failed"}
+        # A run parked on a signal can still hold a failed independent branch;
+        # retrying it must not wait for an unrelated decision to arrive.
+        if run["status"] != "failed" and not (run["status"] == "waiting" and failed):
+            raise ValueError("only failed runs can be retried; use resume for interrupted runs")
         selected = tuple(sorted(failed)) if task_names is None else tuple(task_names)
         if isinstance(task_names, str) or not selected or len(set(selected)) != len(selected):
             raise ValueError("select one or more unique failed task names")
