@@ -315,9 +315,29 @@ class WorkflowTests(unittest.TestCase):
             {"initial_delay": -1},
             {"max_delay": float("inf")},
             {"initial_delay": 10, "max_delay": 1},
+            {"initial_delay": True},
+            {"initial_delay": "1"},
+            {"non_retryable": ValueError},
         ):
             with self.assertRaises(ValueError):
                 RetryPolicy(**kwargs)
+        # Wrong types fail at definition time, not deep inside a run.
+        for build in (
+            lambda: Task(1, value),
+            lambda: Task("x", value, needs="a"),
+            lambda: Task("x", value, needs=(1,)),
+            lambda: Task("x", value, timeout=True),
+            lambda: Task("x", value, timeout="5"),
+            lambda: Task("x", value, wait_for=1),
+            lambda: Workflow("w", (Task("a", value),), version=1),
+            lambda: Workflow("w", Task("a", value)),
+        ):
+            with self.assertRaises(ValueError):
+                build()
+        with self.assertRaises(TypeError):
+            Task("x", value, retry={})
+        with self.assertRaises(TypeError):
+            Workflow("w", ("a",))
 
     def test_fingerprint_order_and_version(self):
         tasks = (Task("a", value), Task("b", value, needs=("a",)))

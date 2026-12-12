@@ -57,6 +57,10 @@ def encode(value: Any) -> str:
     return data
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     """Failed attempts consume the budget; interrupted attempts do not."""
@@ -71,12 +75,16 @@ class RetryPolicy:
         if type(self.max_attempts) is not int or self.max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
         for value in (self.initial_delay, self.max_delay):
-            if not math.isfinite(value) or value < 0:
+            if not _is_number(value) or not math.isfinite(value) or value < 0:
                 raise ValueError("retry delays must be finite and nonnegative")
         if self.max_delay < self.initial_delay:
             raise ValueError("max_delay must be >= initial_delay")
         if type(self.jitter) is not bool:
             raise ValueError("jitter must be a boolean")
+        if isinstance(self.non_retryable, (str, type)) or not hasattr(
+            self.non_retryable, "__iter__"
+        ):
+            raise ValueError("non_retryable must be a tuple of Exception subclasses")
         object.__setattr__(self, "non_retryable", tuple(self.non_retryable))
         if any(
             not isinstance(cls, type) or not issubclass(cls, Exception)
@@ -119,15 +127,23 @@ class Task:
     wait_for: str | None = None
 
     def __post_init__(self) -> None:
-        if not _NAME.fullmatch(self.name):
+        if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
             raise ValueError(f"invalid task name: {self.name!r}")
         if not inspect.iscoroutinefunction(self.fn):
             raise TypeError(f"{self.name}: task function must be async")
-        if not math.isfinite(self.timeout) or self.timeout <= 0:
+        if not isinstance(self.retry, RetryPolicy):
+            raise TypeError(f"{self.name}: retry must be a RetryPolicy")
+        if not _is_number(self.timeout) or not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("timeout must be finite and positive")
-        if self.wait_for is not None and not _NAME.fullmatch(self.wait_for):
+        if self.wait_for is not None and (
+            not isinstance(self.wait_for, str) or not _NAME.fullmatch(self.wait_for)
+        ):
             raise ValueError(f"{self.name}: invalid signal name: {self.wait_for!r}")
+        if isinstance(self.needs, str) or not hasattr(self.needs, "__iter__"):
+            raise ValueError(f"{self.name}: needs must be a tuple of task names")
         object.__setattr__(self, "needs", tuple(self.needs))
+        if any(not isinstance(dep, str) or not _NAME.fullmatch(dep) for dep in self.needs):
+            raise ValueError(f"{self.name}: dependency names must be valid task names")
         if len(set(self.needs)) != len(self.needs):
             raise ValueError(f"{self.name}: duplicate dependencies")
 
@@ -139,8 +155,18 @@ class Workflow:
     version: str = "1"
 
     def __post_init__(self) -> None:
+        if isinstance(self.tasks, (str, Task)) or not hasattr(self.tasks, "__iter__"):
+            raise ValueError("workflow tasks must be a tuple of Task values")
         object.__setattr__(self, "tasks", tuple(self.tasks))
-        if not _NAME.fullmatch(self.name) or not self.version or len(self.version) > 128:
+        if any(not isinstance(task, Task) for task in self.tasks):
+            raise TypeError("workflow tasks must be Task values")
+        if (
+            not isinstance(self.name, str)
+            or not _NAME.fullmatch(self.name)
+            or not isinstance(self.version, str)
+            or not self.version
+            or len(self.version) > 128
+        ):
             raise ValueError("workflow needs a valid name and a version of 1–128 characters")
         if not self.tasks:
             raise ValueError("workflow must contain at least one task")
