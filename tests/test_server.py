@@ -158,6 +158,11 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.request(path)[0], expected)
         self.assertEqual(self.request("/api/runs", method="POST")[0], 501)
 
+    def test_invalid_port_is_rejected_before_binding(self):
+        for port in (-1, 65536, True, "7760"):
+            with self.assertRaises(ValueError):
+                make_server(self.path, port)
+
     def test_missing_database_does_not_create_one(self):
         path = Path(self.directory.name, "missing.db")
         with self.assertRaises(FileNotFoundError):

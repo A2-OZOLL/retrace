@@ -137,6 +137,10 @@ class CLITests(unittest.TestCase):
         self.assertEqual(events[-1]["kind"], "run.succeeded")
         self.assertEqual(self.invoke("events", run_id, "--after", str(events[-1]["id"]))[1], "")
 
+    def test_serve_rejects_invalid_port_without_traceback(self):
+        self.assertEqual(self.invoke("serve", "--port", "99999")[0], 2)
+        self.assertEqual(self.invoke("serve", "--port", "-1")[0], 2)
+
     def test_runs_limit(self):
         for values in ([1], [2], [3]):
             self.assertEqual(

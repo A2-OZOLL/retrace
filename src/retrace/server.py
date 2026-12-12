@@ -26,6 +26,8 @@ _ASSETS = {
 
 
 def make_server(db_path: str | Path, port: int = 7760) -> ThreadingHTTPServer:
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("port must be an integer between 0 and 65535")
     path = Path(db_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"database not found: {path}; run a workflow first")
