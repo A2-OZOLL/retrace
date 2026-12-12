@@ -126,9 +126,10 @@ class CLITests(unittest.TestCase):
         self.assertEqual(result["outputs"]["summarize"]["mean"], 3)
         run_id = result["run_id"]
         self.assertEqual(json.loads(self.invoke("runs")[1])[0]["id"], run_id)
-        self.assertEqual(
-            json.loads(self.invoke("inspect", run_id)[1])["tasks"]["total"]["output"], 6
-        )
+        inspected = json.loads(self.invoke("inspect", run_id)[1])
+        self.assertEqual(inspected["tasks"]["total"]["output"], 6)
+        self.assertNotIn("owner", inspected["run"])
+        self.assertNotIn("submission_key_hash", inspected["run"])
         self.assertEqual(self.invoke("resume", "examples.pipeline:workflow", run_id)[0], 0)
         trace = json.loads(self.invoke("trace", run_id)[1])
         self.assertEqual(len([e for e in trace["traceEvents"] if e["ph"] == "X"]), 4)

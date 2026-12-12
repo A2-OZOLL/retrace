@@ -223,10 +223,15 @@ def main(argv: list[str] | None = None) -> int:
                     ]
                 print(json.dumps(metrics, indent=2))
             elif args.command == "inspect":
+                run = store.run(args.run_id)
+                # Match report/server: never print fencing tokens or key hashes,
+                # inspect output is routinely pasted into bug reports.
+                run.pop("owner", None)
+                run.pop("submission_key_hash", None)
                 print(
                     json.dumps(
                         {
-                            "run": store.run(args.run_id),
+                            "run": run,
                             "tasks": store.tasks(args.run_id),
                             "attempts": store.history(args.run_id),
                             "signals": store.signals(args.run_id),
