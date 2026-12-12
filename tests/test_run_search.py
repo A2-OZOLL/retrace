@@ -82,3 +82,17 @@ class RunSearchTests(unittest.TestCase):
                 self.store.runs(before=cursor)
         self.assertEqual(len(self.store.runs(limit=0)), 1)
         self.assertEqual(len(self.store.runs(limit=10000)), 1)
+        # A generator of statuses must not be exhausted by validation.
+        generated = self.store.runs(statuses=(status for status in ["pending"]))
+        self.assertEqual(len(generated), 1)
+        run_id = generated[0]["id"]
+        for query in (
+            lambda: self.store.tasks("missing"),
+            lambda: self.store.history("missing"),
+            lambda: self.store.events("missing"),
+        ):
+            with self.assertRaises(KeyError):
+                query()
+        for kwargs in ({"after": -1}, {"after": 0.5}, {"limit": True}, {"limit": 1.5}):
+            with self.assertRaises(ValueError):
+                self.store.events(run_id, **kwargs)

@@ -456,12 +456,19 @@ class Store:
             result[key] = json.loads(result[key])
         return result
 
+    def _require_run(self, run_id: str) -> None:
+        if not self.db.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone():
+            raise KeyError(f"unknown run: {run_id}")
+
     def tasks(self, run_id: str) -> dict[str, dict[str, Any]]:
         result = {}
         for row in self.db.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY name", (run_id,)):
             task = dict(row)
             task["output"] = json.loads(task["output"]) if task["output"] is not None else None
             result[task["name"]] = task
+        if not result:
+            # Every run has at least one task, so empty means unknown run.
+            self._require_run(run_id)
         return result
 
     def signal_payload(self, run_id: str, name: str) -> tuple[bool, Any]:
@@ -540,7 +547,10 @@ class Store:
         parameters: list[Any] = []
         if statuses is not None:
             valid = {"pending", "running", "paused", "waiting", "succeeded", "failed", "cancelled"}
-            if isinstance(statuses, str) or not statuses or any(s not in valid for s in statuses):
+            # Materialize first: a generator would be exhausted by validation
+            # and silently match no runs in the IN clause below.
+            statuses = () if isinstance(statuses, str) else tuple(statuses)
+            if not statuses or any(not isinstance(s, str) or s not in valid for s in statuses):
                 raise ValueError("statuses must be a nonempty sequence of valid run statuses")
             clauses.append(f"status IN ({','.join('?' for _ in statuses)})")
             parameters.extend(statuses)
@@ -568,6 +578,11 @@ class Store:
         ]
 
     def events(self, run_id: str, after: int = 0, limit: int = 500) -> list[dict[str, Any]]:
+        if type(after) is not int or after < 0:
+            raise ValueError("event cursor must be a nonnegative integer")
+        if type(limit) is not int:
+            raise ValueError("event limit must be an integer")
+        self._require_run(run_id)
         rows = self.db.execute(
             "SELECT * FROM events WHERE run_id=? AND id>? ORDER BY id LIMIT ?",
             (run_id, after, min(max(limit, 1), 1000)),
@@ -575,6 +590,7 @@ class Store:
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
     def history(self, run_id: str) -> list[dict[str, Any]]:
+        self._require_run(run_id)
         return [
             dict(row)
             for row in self.db.execute(
