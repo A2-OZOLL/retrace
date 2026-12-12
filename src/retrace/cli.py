@@ -7,6 +7,7 @@ import asyncio
 import importlib
 import json
 import math
+import os
 import signal
 import sqlite3
 import sys
@@ -453,6 +454,15 @@ def main(argv: list[str] | None = None) -> int:
                 result = asyncio.run(execution)
                 print(json.dumps(asdict(result), indent=2))
                 return 0 if result.status == "succeeded" else 1
+    except BrokenPipeError:
+        # Output was piped into a command that exited early, e.g. `| head`.
+        # Point stdout at devnull so interpreter shutdown does not re-raise.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+        return 141
     except KeyboardInterrupt:
         print(
             "Interrupted. Completed checkpoints are safe; resume using the run ID.", file=sys.stderr

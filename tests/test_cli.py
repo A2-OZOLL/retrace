@@ -176,6 +176,17 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["outputs"]["total"], 10)
 
+    def test_broken_pipe_exits_quietly(self):
+        self.assertEqual(self.invoke("submit", "examples.pipeline:workflow")[0], 0)
+
+        class BrokenPipe(io.TextIOBase):
+            def write(self, _text):
+                raise BrokenPipeError(32, "Broken pipe")
+
+        with contextlib.redirect_stdout(BrokenPipe()):
+            code = main(["--db", self.db, "runs"])
+        self.assertEqual(code, 141)
+
     def test_runs_limit(self):
         for values in ([1], [2], [3]):
             self.assertEqual(
