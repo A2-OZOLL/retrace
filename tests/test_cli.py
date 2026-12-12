@@ -141,6 +141,41 @@ class CLITests(unittest.TestCase):
         self.assertEqual(self.invoke("serve", "--port", "99999")[0], 2)
         self.assertEqual(self.invoke("serve", "--port", "-1")[0], 2)
 
+    def test_input_and_payload_files(self):
+        input_path = Path(self.directory.name, "input.json")
+        input_path.write_text('{"values": [3, 4]}', encoding="utf-8")
+        code, out, err = self.invoke(
+            "run", "examples.pipeline:workflow", "--input-file", str(input_path)
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["outputs"]["total"], 7)
+        # Inline and file forms are mutually exclusive, missing files fail cleanly.
+        self.assertEqual(
+            self.invoke(
+                "run", "examples.pipeline:workflow",
+                "--input", "{}", "--input-file", str(input_path),
+            )[0],
+            2,
+        )
+        self.assertEqual(
+            self.invoke(
+                "run", "examples.pipeline:workflow", "--input-file", str(input_path) + ".nope"
+            )[0],
+            2,
+        )
+        input_path.write_text("not json", encoding="utf-8")
+        code, _, err = self.invoke(
+            "submit", "examples.pipeline:workflow", "--input-file", str(input_path)
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("invalid JSON", err)
+        with patch("sys.stdin", io.StringIO('{"values": [10]}')):
+            code, out, err = self.invoke(
+                "run", "examples.pipeline:workflow", "--input-file", "-"
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["outputs"]["total"], 10)
+
     def test_runs_limit(self):
         for values in ([1], [2], [3]):
             self.assertEqual(

@@ -40,6 +40,22 @@ def load_workflow(spec: str) -> Workflow:
     return workflow
 
 
+def _json_arg(value: str | None, file: str | None, label: str):
+    """Parse a JSON argument inline, from a file, or from stdin with --*-file -."""
+    if value is not None and file is not None:
+        raise ValueError(f"use only one of --{label} and --{label}-file")
+    if file is not None:
+        text = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+        source = "stdin" if file == "-" else file
+    else:
+        text = value if value is not None else "null"
+        source = f"--{label}"
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON in {source}: {exc}") from exc
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description="Retrace · crash-resumable Python workflows")
     root.add_argument("--version", action="version", version=f"retrace {__version__}")
@@ -51,10 +67,12 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="execute a trusted MODULE:ATTRIBUTE workflow")
     run.add_argument("workflow")
-    run.add_argument("--input", default="null", help="JSON input")
+    run.add_argument("--input", help="JSON input")
+    run.add_argument("--input-file", help="read JSON input from a file, or stdin with -")
     submit = commands.add_parser("submit", help="enqueue a workflow run for local workers")
     submit.add_argument("workflow")
-    submit.add_argument("--input", default="null", help="JSON input")
+    submit.add_argument("--input", help="JSON input")
+    submit.add_argument("--input-file", help="read JSON input from a file, or stdin with -")
     submit.add_argument("--key", help="idempotent submission key, unique within this database")
     submit.add_argument(
         "--delay",
@@ -91,7 +109,10 @@ def parser() -> argparse.ArgumentParser:
     send_signal = commands.add_parser("signal", help="deliver a durable one-shot signal")
     send_signal.add_argument("run_id")
     send_signal.add_argument("name")
-    send_signal.add_argument("--payload", default="null", help="JSON signal payload")
+    send_signal.add_argument("--payload", help="JSON signal payload")
+    send_signal.add_argument(
+        "--payload-file", help="read JSON signal payload from a file, or stdin with -"
+    )
     resume = commands.add_parser("resume", help="resume an interrupted run")
     resume.add_argument("workflow")
     resume.add_argument("run_id")
@@ -335,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("delay must be finite and nonnegative")
                 run_id = store.create(
                     workflow,
-                    json.loads(args.input),
+                    _json_arg(args.input, args.input_file, "input"),
                     key=args.key,
                     ready_at=time.time() + args.delay,
                 )
@@ -351,7 +372,8 @@ def main(argv: list[str] | None = None) -> int:
                     json.dumps({"run_id": args.run_id, "status": "cancelled", "changed": changed})
                 )
             elif args.command == "signal":
-                changed = store.signal(args.run_id, args.name, json.loads(args.payload))
+                payload = _json_arg(args.payload, args.payload_file, "payload")
+                changed = store.signal(args.run_id, args.name, payload)
                 print(json.dumps({"run_id": args.run_id, "name": args.name, "delivered": changed}))
             elif args.command == "worker":
                 from retrace.worker import Worker
@@ -405,7 +427,9 @@ def main(argv: list[str] | None = None) -> int:
                     run_id = args.run_id
                 else:
                     data = (
-                        {"crash": args.crash} if args.command == "demo" else json.loads(args.input)
+                        {"crash": args.crash}
+                        if args.command == "demo"
+                        else _json_arg(args.input, args.input_file, "input")
                     )
                     run_id = store.create(workflow, data)
                 print(f"Run: {run_id}", file=sys.stderr, flush=True)
