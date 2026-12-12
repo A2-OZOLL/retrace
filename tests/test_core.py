@@ -275,6 +275,17 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 readonly.create(self.workflow)
 
+    def test_store_path_validation(self):
+        for path in ("", b"runs.db", 42, None):
+            with self.assertRaises(ValueError):
+                Store(path)
+        with self.assertRaises(ValueError):
+            Store(":memory:", readonly=True)
+        with self.assertRaises(ValueError):
+            Store(self.directory.name)
+        with self.assertRaises(FileNotFoundError):
+            Store(Path(self.directory.name, "missing.db"), readonly=True)
+
     def test_unknown_run_duplicate_id_and_future_schema(self):
         with self.assertRaises(KeyError):
             self.store.run("missing")

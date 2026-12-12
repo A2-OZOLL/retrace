@@ -114,7 +114,15 @@ class Store:
     """One connection per thread. Keep the database on a local filesystem."""
 
     def __init__(self, path: str | Path = "retrace.db", *, readonly: bool = False):
+        if not isinstance(path, (str, Path)) or not str(path) or "\x00" in str(path):
+            raise ValueError("database path must be a nonempty string or Path")
+        if type(readonly) is not bool:
+            raise ValueError("readonly must be a boolean")
         self.path = str(path)
+        if readonly and self.path == ":memory:":
+            raise ValueError("a read-only store cannot use :memory:; open a database file")
+        if Path(self.path).is_dir():
+            raise ValueError(f"database path is a directory: {self.path}")
         self._savepoint = 0
         deadline = time.monotonic() + 15
         while True:
@@ -130,6 +138,8 @@ class Store:
 
     def _open(self, readonly: bool) -> None:
         if readonly:
+            if not Path(self.path).is_file():
+                raise FileNotFoundError(f"database not found: {self.path}")
             uri = Path(self.path).resolve().as_uri() + "?mode=ro"
             self.db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5)
         else:
