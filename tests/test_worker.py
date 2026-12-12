@@ -88,7 +88,15 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_worker_settings(self):
         workflow = Workflow("settings", (Task("identity", identity),))
         with Store(":memory:") as store:
-            for kwargs in ({"max_runs": 0}, {"max_runs": True}, {"poll_interval": 0}):
+            for kwargs in (
+                {"max_runs": 0},
+                {"max_runs": True},
+                {"poll_interval": 0},
+                {"poll_interval": True},
+                {"poll_interval": "1"},
+                {"lease_ttl": True},
+                {"concurrency": 0},
+            ):
                 with self.assertRaises(ValueError):
                     Worker(store, workflow, **kwargs)
 

@@ -25,9 +25,16 @@ class RunResult:
 
 class Engine:
     def __init__(self, store: Store, *, concurrency: int = 4, lease_ttl: float = 15.0):
+        if not isinstance(store, Store):
+            raise TypeError("store must be a Store")
         if type(concurrency) is not int or concurrency < 1:
             raise ValueError("concurrency must be a positive integer")
-        if not math.isfinite(lease_ttl) or lease_ttl < 0.3:
+        if (
+            isinstance(lease_ttl, bool)
+            or not isinstance(lease_ttl, (int, float))
+            or not math.isfinite(lease_ttl)
+            or lease_ttl < 0.3
+        ):
             raise ValueError("lease_ttl must be finite and at least 0.3 seconds")
         self.store = store
         self.concurrency = concurrency

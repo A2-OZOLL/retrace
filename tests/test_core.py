@@ -241,9 +241,11 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         for concurrency in (0, -1, True, 1.5):
             with self.assertRaises(ValueError):
                 Engine(self.store, concurrency=concurrency)
-        for ttl in (0, float("nan"), float("inf")):
+        for ttl in (0, True, "15", float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 Engine(self.store, lease_ttl=ttl)
+        with self.assertRaises(TypeError):
+            Engine("not-a-store")
 
 
 class StoreTests(unittest.TestCase):

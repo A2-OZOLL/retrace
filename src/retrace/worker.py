@@ -31,7 +31,12 @@ class Worker:
     ):
         if type(max_runs) is not int or max_runs < 1:
             raise ValueError("max_runs must be a positive integer")
-        if not math.isfinite(poll_interval) or poll_interval <= 0:
+        if (
+            isinstance(poll_interval, bool)
+            or not isinstance(poll_interval, (int, float))
+            or not math.isfinite(poll_interval)
+            or poll_interval <= 0
+        ):
             raise ValueError("poll_interval must be finite and positive")
         workflows = (workflow,) if isinstance(workflow, Workflow) else tuple(workflow)
         if not workflows or any(not isinstance(item, Workflow) for item in workflows):
