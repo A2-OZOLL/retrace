@@ -730,18 +730,20 @@ class Store:
                 UNION SELECT fingerprint,name,NULL,NULL FROM runs
                 WHERE fingerprint NOT IN (SELECT fingerprint FROM queue_policies)"""
             ).fetchall()
+        # Schema v1 predates delayed dispatch; its pending runs are all ready.
+        ready_at = "ready_at" if self.schema_version >= 2 else "0"
         result = []
         for row in rows:
             counts = self.db.execute(
-                """SELECT
-                SUM(CASE WHEN status='pending' AND ready_at<=? THEN 1 ELSE 0 END) AS ready,
-                SUM(CASE WHEN status='pending' AND ready_at>? THEN 1 ELSE 0 END) AS delayed,
+                f"""SELECT
+                SUM(CASE WHEN status='pending' AND {ready_at}<=? THEN 1 ELSE 0 END) AS ready,
+                SUM(CASE WHEN status='pending' AND {ready_at}>? THEN 1 ELSE 0 END) AS delayed,
                 SUM(CASE WHEN status='paused' THEN 1 ELSE 0 END) AS paused,
                 SUM(CASE WHEN status='waiting' THEN 1 ELSE 0 END) AS waiting,
                 SUM(CASE WHEN status='running' AND owner IS NOT NULL
                     AND lease_until>? THEN 1 ELSE 0 END) AS active,
                 SUM(CASE WHEN status='running' AND lease_until<=? THEN 1 ELSE 0 END) AS recoverable,
-                MIN(CASE WHEN status='pending' AND ready_at<=? THEN MAX(created_at,ready_at)
+                MIN(CASE WHEN status='pending' AND {ready_at}<=? THEN MAX(created_at,{ready_at})
                     WHEN status='paused' THEN updated_at
                     WHEN status='running' AND lease_until<=? THEN lease_until END) AS oldest
                 FROM runs WHERE fingerprint=?""",

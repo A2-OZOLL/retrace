@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -36,6 +37,35 @@ class QueueTests(unittest.TestCase):
                 names.append(workflow.name)
                 self.assertEqual(store.run(lease.run_id)["status"], "running")
             self.assertEqual(names, ["alpha", "beta", "alpha", "beta", "alpha"])
+
+    def test_queue_stats_reads_schema_v1_database(self):
+        # A v1 file has no ready_at column or queue_policies table; the
+        # read-only queue view must still report its pending runs as ready.
+        legacy = Path(self.directory.name, "legacy.db")
+        db = sqlite3.connect(legacy)
+        db.executescript(
+            """
+            CREATE TABLE runs (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, manifest TEXT NOT NULL, input TEXT NOT NULL,
+                status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                owner TEXT, epoch INTEGER NOT NULL DEFAULT 0,
+                lease_until REAL NOT NULL DEFAULT 0
+            );
+            INSERT INTO runs VALUES
+                ('r1','alpha','1','fp','{}','null','pending',100,100,NULL,0,0),
+                ('r2','alpha','1','fp','{}','null','succeeded',90,95,NULL,0,0);
+            PRAGMA user_version=1;
+            """
+        )
+        db.commit()
+        db.close()
+        with Store(legacy, readonly=True) as store:
+            stats = store.queue_stats()
+        self.assertEqual(len(stats), 1)
+        self.assertEqual(stats[0]["ready"], 1)
+        self.assertEqual(stats[0]["delayed"], 0)
+        self.assertIsNone(stats[0]["max_active"])
 
     def test_active_limit_and_backpressure_are_shared_between_processes(self):
         with Store(self.path) as first, Store(self.path) as second:
