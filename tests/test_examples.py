@@ -21,6 +21,24 @@ class ExampleTests(unittest.TestCase):
             resumed = asyncio.run(engine.resume(workflow, result.run_id))
             self.assertEqual(result.outputs, resumed.outputs)
 
+    def test_csv_header_only_summarizes_zero_orders(self):
+        with tempfile.TemporaryDirectory() as directory, Store(":memory:") as store:
+            path = Path(directory, "orders.csv")
+            path.write_text("order_id,amount_cents\n", encoding="utf-8")
+            result = asyncio.run(Engine(store).run(workflow, {"path": str(path)}))
+            self.assertEqual(result.outputs["summarize"], {"orders": 0, "total_cents": 0})
+
+    def test_csv_without_a_header_fails_extraction(self):
+        with tempfile.TemporaryDirectory() as directory, Store(":memory:") as store:
+            path = Path(directory, "orders.csv")
+            path.write_bytes(b"")
+            result = asyncio.run(Engine(store).run(workflow, {"path": str(path)}))
+            self.assertEqual(result.status, "failed")
+            tasks = store.tasks(result.run_id)
+            self.assertEqual(tasks["extract"]["status"], "failed")
+            self.assertEqual(tasks["validate"]["status"], "blocked")
+            self.assertEqual(tasks["summarize"]["status"], "blocked")
+
     def test_csv_duplicate_ids_fail_validation(self):
         with tempfile.TemporaryDirectory() as directory, Store(":memory:") as store:
             path = Path(directory, "orders.csv")

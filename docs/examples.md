@@ -14,6 +14,11 @@ quoting differences. Expected summary: 3 orders, 5000 cents. Amounts use integer
 not floating point. Duplicate IDs and negative amounts fail validation. File I/O runs
 in a thread so it does not block the scheduler's heartbeat.
 
+A file containing only the header `order_id,amount_cents` is valid. It produces
+`{"orders": 0, "total_cents": 0}`. A zero-byte file has no header, so extraction
+fails with `expected order_id,amount_cents columns`. Validation and summarization
+are blocked. This distinguishes an empty batch from a missing schema.
+
 The extraction checkpoint stores the rows, so recovery uses the original snapshot even
 if the source file changes. This small example caps inputs at 1000 rows and the engine
 also enforces its 1 MiB JSON limit. For large data, checkpoint immutable artifact paths
